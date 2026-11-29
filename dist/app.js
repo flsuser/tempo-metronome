@@ -1,6 +1,7 @@
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
+  const rhythms = window.TempoRhythm;
   const defaults = { bpm: 80, meter: '4/4', subdivision: 1, accent: true, sound: 'wood', volume: 70, duration: 0, background: false };
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem('tempo-settings') || '{}') || {}; } catch {}
@@ -11,6 +12,9 @@
   }
   if (typeof saved.accent === 'boolean') state.accent = saved.accent;
   if (typeof saved.background === 'boolean') state.background = saved.background;
+  try { rhythms.meterParts(saved.meter); state.meter = saved.meter; } catch {}
+  state.rhythm = rhythms.pattern(saved).id;
+  state.groups = rhythms.groups(saved.groups,state.meter) || rhythms.defaultGroups(state.meter);
   const media = $('background-player');
   let mediaUrl = '', mediaKey = '', mediaBaseMs = 0, mediaSessionInstalled = false;
   let context, master, scheduler, animation, running = false, starting = false, nextTime = 0, step = 0;
@@ -23,22 +27,26 @@
   const fillRange = input => input.style.setProperty('--fill', `${(input.value-input.min)/(input.max-input.min)*100}%`);
   const tempoName = bpm => bpm < 60 ? ['Lento','慢板'] : bpm < 76 ? ['Largo','广板'] : bpm < 100 ? ['Andante','行板'] : bpm < 120 ? ['Moderato','中板'] : bpm < 168 ? ['Allegro','快板'] : bpm < 200 ? ['Vivace','活板'] : ['Presto','急板'];
   function renderBeats() {
+    let groupOffset=0; const groupStarts=state.groups.map(size=>{const start=groupOffset;groupOffset+=size;return start;});
     $('beats').replaceChildren(...Array.from({ length: beatsPerBar() }, (_, i) => {
-      const el = document.createElement('span'); el.className = `beat${i === 0 && state.accent ? ' accent' : ''}`; el.textContent = i+1; return el;
+      const el = document.createElement('span'); el.className = `beat${groupStarts.includes(i) && state.accent ? ' accent' : ''}`; el.textContent = i+1; return el;
     }));
-    const unit = state.meter.endsWith('/8') ? '八分音符' : '四分音符';
+    const unit = {2:'二分音符',4:'四分音符',8:'八分音符',16:'十六分音符'}[state.meter.split('/')[1]];
     $('beats').setAttribute('aria-label', `${state.meter} 拍，每个 ${unit} 为一拍`);
     $('tempo-range').setAttribute('aria-valuetext', `${state.bpm} BPM，以${unit}为一拍`);
+    $('beat-unit').textContent = `BPM 以${unit}为一拍 · 重音分组 ${state.groups.join(' + ')}`;
   }
   function render() {
     $('bpm').value = state.bpm; $('tempo-range').value = state.bpm; fillRange($('tempo-range'));
     const [name, translation] = tempoName(state.bpm); $('tempo-name').innerHTML = `${name} <span>${translation}</span>`;
-    $('meter').value = state.meter; $('sound').value = state.sound; $('duration').value = state.duration;
+    $('meter').value = rhythms.meters.includes(state.meter) ? state.meter : 'custom'; $('sound').value = state.sound; $('duration').value = state.duration;
+    $('meter-count').value = beatsPerBar(); $('meter-unit').value = state.meter.split('/')[1]; $('grouping').value = state.groups.join('+');
     $('accent').setAttribute('aria-checked', String(state.accent));
     $('background-audio').setAttribute('aria-checked', String(state.background));
     $('volume').value = state.volume; fillRange($('volume')); $('volume-value').textContent = `${state.volume}%`;
     $('mute').textContent = state.volume ? '音量' : '静音'; $('mute').setAttribute('aria-label', state.volume ? '静音' : '恢复音量');
-    document.querySelectorAll('[data-value]').forEach(button => { const active = Number(button.dataset.value) === state.subdivision; button.classList.toggle('selected', active); button.setAttribute('aria-pressed', String(active)); });
+    document.querySelectorAll('[data-value]').forEach(button => { const active = button.dataset.value === state.rhythm; button.classList.toggle('selected', active); button.setAttribute('aria-pressed', String(active)); });
+    $('rhythm-description').textContent = `${rhythms.pattern(state).name} · ${rhythms.pattern(state).hint}。名称按四分音符为一拍标注，其他拍号按当前拍单位等比例换算；仅标记起音，休止处无声。`;
     document.querySelectorAll('[data-bpm]').forEach(button => button.classList.toggle('active', Number(button.dataset.bpm) === state.bpm));
   }
   function setBpm(value) { if (settingsLocked()) return; state.bpm = clamp(value, 30, 240, state.bpm); render(); save(); }
@@ -63,11 +71,11 @@
     while (nextTime < context.currentTime + .1) {
       const remaining = state.duration ? state.duration * 60 - elapsed() / 1000 : Infinity;
       if (nextTime - context.currentTime >= remaining) break;
-      const beat = Math.floor(step / state.subdivision), sub = step % state.subdivision;
-      soundAt(nextTime, beat === 0 && sub === 0 && state.accent, sub !== 0);
-      if (sub === 0) notes.push({ time: nextTime, beat });
-      nextTime += 60 / state.bpm / state.subdivision;
-      step = (step + 1) % (beatsPerBar() * state.subdivision);
+      const event = rhythms.eventAt(step,state), pattern = rhythms.pattern(state);
+      if (event.hit) soundAt(nextTime,event.accent,event.subdivision);
+      if (event.isBeat) notes.push({ time: nextTime, beat:event.beat });
+      nextTime += 60 / state.bpm / pattern.grid;
+      step = (step + 1) % (rhythms.cycleBeats(state) * pattern.grid);
     }
   }
   function renderTimer() {
@@ -93,7 +101,7 @@
     $('play-icon').textContent = running ? 'Ⅱ' : '▶'; $('play-label').textContent = running ? '暂停练习' : elapsedMs > 0 ? '继续练习' : '开始练习';
     $('play').setAttribute('aria-label', running ? '暂停练习' : '开始或继续练习');
     $('play-status').textContent = running ? state.background ? '熄屏音轨播放中' : '正在打拍' : elapsedMs > 0 ? '已暂停' : '准备就绪'; $('play-status').classList.toggle('running', running);
-    for (const id of ['bpm','tempo-range','slower','faster','tap','meter','accent','sound','volume','mute','duration','reset-session']) $(id).disabled = settingsLocked();
+    for (const id of ['bpm','tempo-range','slower','faster','tap','meter','meter-count','meter-unit','grouping','accent','sound','volume','mute','duration','reset-session']) $(id).disabled = settingsLocked();
     document.querySelectorAll('[data-value], [data-bpm]').forEach(button => { button.disabled = settingsLocked(); });
     $('background-audio').disabled = running || starting;
     $('background-help').textContent = running && state.background ? '现在可以锁屏。用手机音量键调节；暂停后可修改节拍设置。' : state.background ? '先点击开始，再锁屏。定时练习播完即停；自由练习约每 10 分钟循环一次，接缝可能有短暂停顿。' : '用 Safari 打开，开启后先播放，再锁屏。暂停后可修改节拍设置。';
@@ -186,8 +194,28 @@
   $('bpm').addEventListener('change', commitBpm); $('bpm').addEventListener('blur', commitBpm); $('bpm').addEventListener('keydown', event => { if (event.key === 'Enter') { commitBpm(event); event.target.blur(); } });
   $('tempo-range').addEventListener('input', event => setBpm(event.target.value));
   $('tap').addEventListener('click', tap);
-  $('meter').addEventListener('change', event => { state.meter = event.target.value; restartPattern(); if (state.meter.endsWith('/8')) toast('当前以八分音符为一拍，BPM 表示每分钟八分音符数'); });
-  $('subdivisions').addEventListener('click', event => { const button = event.target.closest('button'); if (!button) return; state.subdivision = Number(button.dataset.value); render(); restartPattern(); });
+  function setMeter(meter) {
+    if(settingsLocked())return;
+    try { rhythms.meterParts(meter); } catch { render(); return; }
+    state.meter=meter;state.groups=rhythms.defaultGroups(meter);$('grouping').setAttribute('aria-invalid','false');$('group-error').textContent='';render();restartPattern();
+  }
+  $('meter').addEventListener('change', event => { if(event.target.value==='custom'){$('meter-count').focus();return;}setMeter(event.target.value); });
+  const commitCount = event => {const meter=`${clamp(event.target.value,1,16,beatsPerBar())}/${$('meter-unit').value}`;if(meter!==state.meter)setMeter(meter);};
+  $('meter-count').addEventListener('change',commitCount);
+  $('meter-count').addEventListener('blur',commitCount);
+  $('meter-count').addEventListener('keydown',event=>{if(event.key==='Enter'){commitCount(event);event.target.blur();}});
+  $('meter-unit').addEventListener('change', event => setMeter(`${$('meter-count').value}/${event.target.value}`));
+  const commitGroups = event => {
+    if(settingsLocked())return;
+    const parsed=rhythms.groups(event.target.value,state.meter);
+    $('grouping').setAttribute('aria-invalid',String(!parsed));
+    $('group-error').textContent=parsed?'':`各组相加须等于 ${beatsPerBar()}，例如 ${rhythms.defaultGroups(state.meter).join('+')}。当前仍使用 ${state.groups.join('+')}。`;
+    if(parsed && parsed.join('+')!==state.groups.join('+')){state.groups=parsed;restartPattern();}
+  };
+  $('grouping').addEventListener('change',commitGroups);
+  $('grouping').addEventListener('blur',commitGroups);
+  $('grouping').addEventListener('keydown',event=>{if(event.key==='Enter'){commitGroups(event);event.target.blur();}});
+  $('subdivisions').addEventListener('click', event => { const button = event.target.closest('button'); if (!button || settingsLocked() || !rhythms.patterns.some(p=>p.id===button.dataset.value)) return; state.rhythm = button.dataset.value; render(); restartPattern(); });
   $('accent').addEventListener('click', () => { state.accent = !state.accent; render(); restartPattern(); });
   $('sound').addEventListener('change', event => { state.sound = event.target.value; save(); });
   function volume(value) { state.volume = Number(value); if (master) master.gain.setTargetAtTime(state.volume/100, context.currentTime, .015); render(); save(); }
@@ -211,5 +239,12 @@
     else acquireWakeLock();
   });
   window.addEventListener('pagehide', () => { if (!state.background) stop(); });
+  function notation(pattern) {
+    const gap=18,width=Math.max(42,pattern.notes.length*gap+12);
+    const notes=pattern.notes.map((note,i)=>{const x=10+i*gap;if(note.startsWith('r'))return `<g transform="translate(${x},0)"><circle cx="2" cy="19" r="3"/>${note==='rs'?'<circle cx="-1" cy="27" r="3"/><path d="M1 27 Q6 27 7 25"/>':''}<path d="M4 19 Q10 14 9 16 L3 36"/></g>`;const stem=note==='w'?'':`<path d="M${x+4} 30 V9"/>`;const flag=note.startsWith('e')||note==='s'?`<path d="M${x+4} 9 Q${x+16} 16 ${x+9} 23"/>${note==='s'?`<path d="M${x+4} 15 Q${x+16} 22 ${x+9} 29"/>`:''}`:'';return `<ellipse cx="${x}" cy="31" rx="5" ry="3.5" fill="${['h','w'].includes(note)?'none':'currentColor'}" transform="rotate(-18 ${x} 31)"/>${stem}${flag}${note.endsWith('.')?`<circle cx="${x+11}" cy="30" r="1.4" fill="currentColor"/>`:''}`;}).join('');
+    return `<svg viewBox="0 0 ${width} 48" aria-hidden="true">${notes}${pattern.tuplet?`<text x="${width/2}" y="7" text-anchor="middle" fill="currentColor" stroke="none" font-size="9">${pattern.tuplet}</text>`:''}</svg>`;
+  }
+  $('meter').innerHTML=rhythms.meters.map(m=>`<option value="${m}">${m.replace('/',' / ')}</option>`).join('')+'<option value="custom">自定义</option>';
+  $('subdivisions').innerHTML=rhythms.patterns.map(p=>`<button data-value="${p.id}" aria-pressed="false" aria-label="${p.name}：${p.hint}" title="${p.hint}">${notation(p)}<span>${p.name}</span></button>`).join('');
   render(); renderBeats(); renderTimer(); showPlayback();
 })();

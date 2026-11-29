@@ -28,7 +28,7 @@ class AudioContext {
 }
 const document = { getElementById:id=>elements[id], createElement:()=>new Element(), querySelectorAll:()=>[],addEventListener(){},visibilityState:'visible',body:new Element() };
 let latestBlob, revoked=0;
-const sandbox = { Blob,URL:{createObjectURL(blob){latestBlob=blob;return 'blob:test';},revokeObjectURL(){revoked++;}}, document,window:{AudioContext,TempoTrack:require('./dist/track.js'),addEventListener(){}},navigator:{},localStorage:{getItem:()=>null,setItem(){}},performance:{now:()=>now},setInterval:fn=>{ticks.push(fn);return fn;},clearInterval:fn=>ticks=ticks.filter(tick=>tick!==fn),requestAnimationFrame:()=>1,cancelAnimationFrame(){},setTimeout:()=>1,clearTimeout(){} };
+const sandbox = { Blob,URL:{createObjectURL(blob){latestBlob=blob;return 'blob:test';},revokeObjectURL(){revoked++;}}, document,window:{AudioContext,TempoRhythm:require('./dist/rhythm.js'),TempoTrack:require('./dist/track.js'),addEventListener(){}},navigator:{},localStorage:{getItem:()=>null,setItem(){}},performance:{now:()=>now},setInterval:fn=>{ticks.push(fn);return fn;},clearInterval:fn=>ticks=ticks.filter(tick=>tick!==fn),requestAnimationFrame:()=>1,cancelAnimationFrame(){},setTimeout:()=>1,clearTimeout(){} };
 vm.runInNewContext(readFileSync('dist/app.js','utf8'),sandbox);
 (async () => {
   assert.equal(elements.bpm.value,80);

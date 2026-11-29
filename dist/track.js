@@ -2,11 +2,13 @@
 (function (root) {
   'use strict';
   const sampleRate = 16000;
+  const rhythm = typeof module !== 'undefined' && module.exports ? require('./rhythm.js') : root.TempoRhythm;
   function createTrack(settings, remainingSeconds = 0) {
     const { bpm, meter, subdivision, accent, sound, volume } = settings;
-    if (!(bpm >= 30 && bpm <= 240) || ![1,2,3,4].includes(subdivision) || !['2/4','3/4','4/4','5/4','6/8','7/8'].includes(meter) || !['wood','click','soft'].includes(sound) || !(volume >= 0 && volume <= 100) || !Number.isFinite(remainingSeconds) || remainingSeconds < 0 || remainingSeconds > 1800) throw new RangeError('Invalid track settings');
-    const beats = Number(meter.split('/')[0]), beatSeconds = 60 / bpm;
-    const barSeconds = beats * beatSeconds;
+    if (!(bpm >= 30 && bpm <= 240) || !['wood','click','soft'].includes(sound) || !(volume >= 0 && volume <= 100) || !Number.isFinite(remainingSeconds) || remainingSeconds < 0 || remainingSeconds > 1800) throw new RangeError('Invalid track settings');
+    rhythm.meterParts(meter);
+    const beatSeconds = 60 / bpm, pattern = rhythm.pattern(settings);
+    const barSeconds = rhythm.cycleBeats(settings) * beatSeconds;
     // Free practice loops only at a whole-bar boundary, roughly every 10 minutes.
     const seconds = remainingSeconds || Math.ceil(600 / barSeconds) * barSeconds;
     const samples = Math.round(seconds * sampleRate);
@@ -33,10 +35,12 @@
       return click;
     };
     const regular=makeClick(false,false), heavy=makeClick(true,false), sub=makeClick(false,true);
-    const stepSeconds=beatSeconds/subdivision;
+    const stepSeconds=beatSeconds/pattern.grid;
     for (let step=0;step*stepSeconds<seconds;step++) {
+      const event=rhythm.eventAt(step,settings);
+      if(!event.hit)continue;
       const start=Math.round(step*stepSeconds*sampleRate);
-      const click=step%subdivision ? sub : accent && step%(beats*subdivision)===0 ? heavy : regular;
+      const click=event.subdivision ? sub : event.accent ? heavy : regular;
       for(let i=0;i<click.length && start+i<samples;i++) view.setInt16(44+(start+i)*2,click[i],true);
     }
     return { buffer, seconds: samples/sampleRate, loop: !remainingSeconds, sampleRate };
