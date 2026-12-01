@@ -1,16 +1,17 @@
 // A real PCM media file: playback does not need JavaScript timers after starting.
 (function (root) {
   'use strict';
-  const sampleRate = 16000;
+  const freeSeconds = 60 * 60;
   const rhythm = typeof module !== 'undefined' && module.exports ? require('./rhythm.js') : root.TempoRhythm;
   function createTrack(settings, remainingSeconds = 0) {
     const { bpm, meter, subdivision, accent, sound, volume } = settings;
-    if (!(bpm >= 30 && bpm <= 240) || !['wood','click','soft'].includes(sound) || !(volume >= 0 && volume <= 100) || !Number.isFinite(remainingSeconds) || remainingSeconds < 0 || remainingSeconds > 1800) throw new RangeError('Invalid track settings');
+    if (!(bpm >= 30 && bpm <= 240) || !['wood','click','soft'].includes(sound) || !(volume >= 0 && volume <= 100) || !Number.isFinite(remainingSeconds) || remainingSeconds < 0 || remainingSeconds > freeSeconds) throw new RangeError('Invalid track settings');
     rhythm.meterParts(meter);
     const beatSeconds = 60 / bpm, pattern = rhythm.pattern(settings);
-    const barSeconds = rhythm.cycleBeats(settings) * beatSeconds;
-    // Free practice loops only at a whole-bar boundary, roughly every 10 minutes.
-    const seconds = remainingSeconds || Math.ceil(600 / barSeconds) * barSeconds;
+    // One continuous file: native media looping can introduce a restart gap on iOS.
+    const seconds = remainingSeconds || freeSeconds;
+    // Bound the longest PCM file to the previous 30-minute memory budget (~58 MB).
+    const sampleRate = seconds > 1800 ? 8000 : 16000;
     const samples = Math.round(seconds * sampleRate);
     const buffer = new ArrayBuffer(44 + samples * 2), view = new DataView(buffer);
     const ascii = (offset, text) => [...text].forEach((char, i) => view.setUint8(offset+i,char.charCodeAt(0)));
@@ -43,8 +44,8 @@
       const click=event.subdivision ? sub : event.accent ? heavy : regular;
       for(let i=0;i<click.length && start+i<samples;i++) view.setInt16(44+(start+i)*2,click[i],true);
     }
-    return { buffer, seconds: samples/sampleRate, loop: !remainingSeconds, sampleRate };
+    return { buffer, seconds: samples/sampleRate, loop: false, sampleRate };
   }
-  if (typeof module !== 'undefined' && module.exports) module.exports={createTrack};
-  else root.TempoTrack={createTrack};
+  if (typeof module !== 'undefined' && module.exports) module.exports={createTrack,freeSeconds};
+  else root.TempoTrack={createTrack,freeSeconds};
 })(typeof window !== 'undefined' ? window : globalThis);

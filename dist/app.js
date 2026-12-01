@@ -21,7 +21,8 @@
   let notes = [], sources = new Set(), elapsedMs = 0, segmentStart = 0, taps = [], wakeLock = null, toastTimer, previousVolume = state.volume || 70;
   const save = () => { try { localStorage.setItem('tempo-settings', JSON.stringify(state)); } catch {} };
   const beatsPerBar = () => Number(state.meter.split('/')[0]);
-  const elapsed = () => running && state.background && state.duration ? mediaBaseMs + media.currentTime * 1000 : elapsedMs + (running ? performance.now() - segmentStart : 0);
+  const sessionLimitMs = () => state.duration * 60000 || (state.background ? window.TempoTrack.freeSeconds * 1000 : 0);
+  const elapsed = () => running && state.background ? mediaBaseMs + media.currentTime * 1000 : elapsedMs + (running ? performance.now() - segmentStart : 0);
   const settingsLocked = () => state.background && (running || starting);
   const toast = message => { $('toast').textContent = message; $('toast').classList.add('visible'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('visible'), 3200); };
   const fillRange = input => input.style.setProperty('--fill', `${(input.value-input.min)/(input.max-input.min)*100}%`);
@@ -79,10 +80,11 @@
     }
   }
   function renderTimer() {
-    const ms = state.duration ? Math.min(elapsed(), state.duration * 60000) : elapsed();
+    const limit = sessionLimitMs();
+    const ms = limit ? Math.min(elapsed(), limit) : elapsed();
     const sec = Math.floor(ms / 1000); $('elapsed').textContent = `${String(Math.floor(sec / 60)).padStart(2,'0')}:${String(sec % 60).padStart(2,'0')}`;
-    $('progress').style.width = state.duration ? `${Math.min(100, ms/(state.duration * 60000)*100)}%` : '0%';
-    if (running) $('session-status').textContent = state.duration ? `目标 ${state.duration} 分钟 · 专注当下的每一拍` : '自由练习中 · 专注当下的每一拍';
+    $('progress').style.width = limit ? `${Math.min(100, ms/limit*100)}%` : '0%';
+    if (running) $('session-status').textContent = state.duration ? `目标 ${state.duration} 分钟 · 专注当下的每一拍` : state.background ? '连续练习 60 分钟 · 播完自动停止' : '自由练习中 · 专注当下的每一拍';
   }
   function animate() {
     if (!running) return;
@@ -104,7 +106,9 @@
     for (const id of ['bpm','tempo-range','slower','faster','tap','meter','meter-count','meter-unit','grouping','accent','sound','volume','mute','duration','reset-session']) $(id).disabled = settingsLocked();
     document.querySelectorAll('[data-value], [data-bpm]').forEach(button => { button.disabled = settingsLocked(); });
     $('background-audio').disabled = running || starting;
-    $('background-help').textContent = running && state.background ? '现在可以锁屏。用手机音量键调节；暂停后可修改节拍设置。' : state.background ? '先点击开始，再锁屏。定时练习播完即停；自由练习约每 10 分钟循环一次，接缝可能有短暂停顿。' : '用 Safari 打开，开启后先播放，再锁屏。暂停后可修改节拍设置。';
+    $('background-help').textContent = running && state.background ? `现在可以锁屏。本次音轨连续播放 ${state.duration || 60} 分钟后自动停止；暂停后可修改设置。` : state.background ? '先点击开始，再锁屏。整段连续播放，不循环重启；自由练习每次 60 分钟，播完自动停止。' : '用 Safari 打开，开启后先播放，再锁屏。暂停后可修改节拍设置。';
+    const freeOption = $('duration').querySelector('option[value="0"]');
+    if (freeOption) freeOption.textContent = state.background ? '连续 60 分钟' : '自由练习';
     if (mediaSessionInstalled) { try { navigator.mediaSession.playbackState = running && state.background ? 'playing' : 'paused'; } catch {} }
   }
   function releaseTrack() {
@@ -115,7 +119,7 @@
   function installMediaSession() {
     if (!('mediaSession' in navigator)) return;
     try {
-      if ('MediaMetadata' in window) navigator.mediaSession.metadata = new window.MediaMetadata({title:`${state.bpm} BPM · ${state.meter} 节拍练习`,artist:'Tempo 练琴节拍器',album:state.duration ? `${state.duration} 分钟练习` : '自由练习'});
+      if ('MediaMetadata' in window) navigator.mediaSession.metadata = new window.MediaMetadata({title:`${state.bpm} BPM · ${state.meter} 节拍练习`,artist:'Tempo 练琴节拍器',album:`${state.duration || 60} 分钟连续练习`});
       for (const [action, handler] of Object.entries({play:start,pause:stop,stop,seekbackward:null,seekforward:null,seekto:null})) {
         try { navigator.mediaSession.setActionHandler(action,handler); } catch {}
       }
@@ -124,11 +128,11 @@
   }
   async function startMedia() {
     if (context && context.state === 'running') context.suspend().catch(() => {});
-    if (state.duration && elapsedMs >= state.duration * 60000) { elapsedMs = 0; releaseTrack(); }
+    if (elapsedMs >= sessionLimitMs()) { elapsedMs = 0; releaseTrack(); }
     const key = JSON.stringify(state);
     if (!mediaUrl || key !== mediaKey || media.ended) {
       releaseTrack();
-      const remaining = state.duration ? Math.max(.001, state.duration * 60 - elapsedMs / 1000) : 0;
+      const remaining = Math.max(.001, (sessionLimitMs() - elapsedMs) / 1000);
       const track = window.TempoTrack.createTrack(state,remaining);
       mediaUrl = URL.createObjectURL(new Blob([track.buffer],{type:'audio/wav'}));
       media.src = mediaUrl; media.loop = track.loop; mediaBaseMs = elapsedMs; mediaKey = key;
@@ -167,7 +171,7 @@
     [...$('beats').children].forEach(el => el.classList.remove('current'));
     showPlayback(); renderTimer(); $('session-status').textContent = '休息一下，随时继续';
   }
-  function finishSession() { stop(); elapsedMs = state.duration * 60000; renderTimer(); $('play-status').textContent = '目标完成'; $('session-status').textContent = '练习目标完成，做得好！'; $('play-label').textContent = '再练一次'; toast('本次练习目标已完成，休息一下吧！'); }
+  function finishSession() { stop(); elapsedMs = sessionLimitMs(); renderTimer(); $('play-status').textContent = '目标完成'; $('session-status').textContent = '本次练习已完成，休息一下吧！'; $('play-label').textContent = '再练一次'; toast('本次练习已完成，休息一下吧！'); }
   function restartPattern() { renderBeats(); if (running) { clearScheduled(); step = 0; nextTime = context.currentTime + .04; schedule(); } save(); }
   function tap() {
     if (settingsLocked()) return;
@@ -187,7 +191,7 @@
   });
   media.addEventListener('pause', () => { if (state.background && running && media.paused && !media.ended) stop(); });
   media.addEventListener('play', () => { if (state.background && !running && !starting && !media.paused) start(); });
-  media.addEventListener('ended', () => { if (state.background && state.duration) finishSession(); });
+  media.addEventListener('ended', () => { if (state.background) finishSession(); });
   media.addEventListener('error', () => { if (state.background && (running || starting)) { stop(); toast('音轨播放失败，请暂停后重新开始。'); } });
   $('slower').addEventListener('click', () => setBpm(state.bpm-1)); $('faster').addEventListener('click', () => setBpm(state.bpm+1));
   const commitBpm = event => setBpm(event.target.value || state.bpm);
@@ -234,7 +238,7 @@
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
-    if (state.background && media.ended && state.duration) finishSession();
+    if (state.background && media.ended) finishSession();
     else if (state.background && running && media.paused) stop();
     else acquireWakeLock();
   });
