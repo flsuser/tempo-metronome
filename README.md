@@ -1,8 +1,14 @@
 # Tempo · 练琴节拍器
 
+适合日常练琴的在线节拍器，支持电脑和手机。
+
+- 在线使用：[GitHub Pages](https://flsuser.github.io/tempo-metronome/)
+- 源码：[flsuser/tempo-metronome](https://github.com/flsuser/tempo-metronome)
+- 原站：[Tempo · 练琴节拍器](https://tempo-piano-room-nov29.feilaositelaisi.chatgpt.site)
+
 无需构建或安装依赖的静态网站。直接打开 `dist/index.html` 即可使用，也可在此目录执行 `python -m http.server 4173 --directory dist`，访问 http://localhost:4173。
 
-功能：30–240 BPM、拍号、每拍 1/2/3/4 次细分、首拍重音、三种音色、音量与静音、点按测速、快捷速度、练习计时与目标自动停止、专注模式、键盘快捷键、本地保存设置、移动端布局。
+功能：30–240 BPM、23 个预设拍号与自定义拍号、16 种音符与节奏型、分组重音、三种音色、音量与静音、点按测速、快捷速度、练习计时与目标自动停止、专注模式、键盘快捷键、本地保存设置、移动端布局和 iPhone 熄屏音轨模式。
 
 空格开始/暂停，方向键调整速度（Shift 加方向键每次 5 BPM），T 点按测速，F 专注模式。编辑输入框或使用表单控件时保留原生键盘行为。
 
@@ -31,3 +37,11 @@
 支持分组重音：6/8 默认 3+3，7/8 默认 2+2+3，9/8 默认 3+3+3，12/8 默认 3+3+3+3，也可输入其他正整数分组（总和必须等于每小节拍数）。分组起点有起音时加重，休止不会被重音填满。普通模式和熄屏音轨共用 `rhythm.js`；长音符在奇数拍号下连续计数，循环音轨同时对齐小节与节奏周期。
 
 额外验证：`node check-rhythm.cjs`。
+
+## GitHub Pages 部署
+
+主分支 `main` 推送后，GitHub Actions 会运行 `check.cjs`、`check-track.cjs`、`check-rhythm.cjs`。全部通过后，将 `dist/` 发布到 GitHub Pages。也可在 Actions 的 **Check and publish Tempo** 工作流中手动运行。
+
+仓库的 **Settings → Pages → Build and deployment → Source** 应为 **GitHub Actions**。如果复制到其他仓库，需要在新仓库启用 Pages，并修改本说明里的网址。
+
+网页静态文件位于 `dist/`，测试脚本位于仓库根目录。`.openai/hosting.json` 用于现有 Sites 托管，不参与 GitHub Pages 发布。
