@@ -23,6 +23,8 @@ jobs:
         run: node check-track.cjs
       - name: Check rhythm patterns and meters
         run: node check-rhythm.cjs
+      - name: Check daily practice records
+        run: node check-history.cjs
 
   deploy:
     needs: check

@@ -8,6 +8,7 @@ class Element {
   async fire(event) { for (const fn of this.handlers[event] || []) await fn({ target: this, key: 'Enter' }); }
   setAttribute(key, value) { this.attrs[key] = value; }
   replaceChildren(...children) { this.children = children; }
+  appendChild(child) { this.children.push(child); }
   querySelector() { return new Element(); }
   blur() {}
   pause() { this.paused=true; }
@@ -21,14 +22,17 @@ elements['tempo-range'].min=30; elements['tempo-range'].max=240; elements.volume
 class AudioContext {
   constructor() { audio=this; this.currentTime=0; this.state='running'; }
   createGain() { return { gain:{setValueAtTime(){},exponentialRampToValueAtTime(){},setTargetAtTime(){}},connect(){},disconnect(){} }; }
-  createOscillator() { const sound={frequency:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){},disconnect(){},start(time){this.startTime=time; sounds.push(this);},stop(time){this.stopTime=time; if(time===undefined) this.cancelled=true;}}; return sound; }
+  createBuffer(channels,length,sampleRate) { const channel=new Float32Array(length); return {sampleRate,getChannelData:()=>channel}; }
+  createBufferSource() { return {connect(){},disconnect(){},start(time){this.startTime=time;sounds.push(this);},stop(){this.cancelled=true;}}; }
   addEventListener() {}
-  async resume() {}
+  async resume() { this.state='running'; }
   async suspend() { this.state='suspended'; }
 }
 const document = { getElementById:id=>elements[id], createElement:()=>new Element(), querySelectorAll:()=>[],addEventListener(){},visibilityState:'visible',body:new Element() };
 let latestBlob, revoked=0;
-const sandbox = { Blob,URL:{createObjectURL(blob){latestBlob=blob;return 'blob:test';},revokeObjectURL(){revoked++;}}, document,window:{AudioContext,TempoRhythm:require('./dist/rhythm.js'),TempoTrack:require('./dist/track.js'),addEventListener(){}},navigator:{},localStorage:{getItem:()=>null,setItem(){}},performance:{now:()=>now},setInterval:fn=>{ticks.push(fn);return fn;},clearInterval:fn=>ticks=ticks.filter(tick=>tick!==fn),requestAnimationFrame:()=>1,cancelAnimationFrame(){},setTimeout:()=>1,clearTimeout(){} };
+const stored=new Map(),storage={get length(){return stored.size;},key:i=>[...stored.keys()][i],getItem:key=>stored.get(key)||null,setItem:(key,value)=>stored.set(key,value)};
+const historyTotal=()=>Object.entries(require('./dist/history.js').createRecorder(storage,'reader').totals()).reduce((sum,[day,ms])=>sum+ms,0);
+const sandbox = { Blob,URL:{createObjectURL(blob){latestBlob=blob;return 'blob:test';},revokeObjectURL(){revoked++;}}, document,window:{AudioContext,TempoRhythm:require('./dist/rhythm.js'),TempoSound:require('./dist/sound.js'),TempoHistory:require('./dist/history.js'),TempoTrack:require('./dist/track.js'),addEventListener(){}},navigator:{},localStorage:storage,performance:{now:()=>now},setInterval:fn=>{ticks.push(fn);return fn;},clearInterval:fn=>ticks=ticks.filter(tick=>tick!==fn),requestAnimationFrame:()=>1,cancelAnimationFrame(){},setTimeout:()=>1,clearTimeout(){} };
 vm.runInNewContext(readFileSync('dist/app.js','utf8'),sandbox);
 (async () => {
   assert.equal(elements.bpm.value,80);
@@ -37,6 +41,9 @@ vm.runInNewContext(readFileSync('dist/app.js','utf8'),sandbox);
   elements.bpm.value='80'; await elements.bpm.fire('change');
   await elements.play.fire('click');
   assert.equal(sounds.length,1); assert.equal(sounds[0].startTime,.05);
+  const pcm=require('./dist/sound.js').click('wood',true,false);
+  assert.equal(sounds[0].buffer.sampleRate,16000);
+  assert.deepEqual(Array.from(sounds[0].buffer.getChannelData(0)),Array.from(pcm,x=>x/32768),'live source uses canonical PCM exactly');
   now=750; audio.currentTime=.75; ticks.forEach(fn=>fn());
   assert.equal(sounds.length,2); assert.equal(sounds[1].startTime,.8,'80 BPM means .75 seconds per beat');
   await elements.play.fire('click'); assert(sounds.every(sound=>sound.cancelled),'pause cancels scheduled sound');
@@ -65,7 +72,7 @@ vm.runInNewContext(readFileSync('dist/app.js','utf8'),sandbox);
   await elements.play.fire('click');assert.equal(latestBlob.size,44+300*16000*2,'restart completed track');
   await elements.play.fire('click');await elements['reset-session'].fire('click');
   elements.duration.value='0';await elements.duration.fire('change');await elements.play.fire('click');assert.equal(media.loop,false,'continuous practice never loops');
-  assert.equal(latestBlob.size,57600044,'complete 60-minute continuous audio');
+  assert.equal(latestBlob.size,115200044,'complete 60-minute continuous audio at the same quality');
   const hourBlob=latestBlob;
   media.currentTime=601;now+=999999;await elements.play.fire('click');
   assert.equal(elements.elapsed.textContent,'10:01','free background time follows media, not wall clock');
@@ -77,6 +84,15 @@ vm.runInNewContext(readFileSync('dist/app.js','utf8'),sandbox);
   assert.equal(ticks.length,0,'native file end needs no JS scheduler');
   await elements.play.fire('click');assert.equal(media.currentTime,0);assert.notEqual(latestBlob,hourBlob,'completed hour starts a fresh track only on request');
   await elements.play.fire('click');await elements['background-audio'].fire('click');assert(revoked>=3,'replace and release Blob URLs');
+  assert.equal(historyTotal(),4200750,'normal and background playback recorded once, pauses and wall-clock jumps excluded');
+  const previous=historyTotal();
+  await elements['reset-session'].fire('click');assert.equal(historyTotal(),previous,'reset keeps daily history');
+  elements.sound.value='mechanical';await elements.sound.fire('change');await elements.play.fire('click');
+  assert.deepEqual(Array.from(sounds.at(-1).buffer.getChannelData(0)),Array.from(require('./dist/sound.js').click('mechanical',true,false),x=>x/32768),'new mechanical sound is playable');
+  audio.currentTime+=10;now+=10000;await elements['reset-session'].fire('click');
+  audio.currentTime+=5;now+=5000;await elements.play.fire('click');
+  assert.equal(historyTotal(),previous+15000,'reset during playback retains both elapsed portions without duplication');
+  assert(elements['history-list'].children.length>0,'history daily rows rendered');
   console.log('PASS: background media without timer, finite file end, native pause, resume, settings lock, remaining-time rebuild, goal restart, 60-minute continuous playback and Blob cleanup.');
   console.log('PASS: BPM boundaries, 80 BPM audio scheduling, scheduled sound cancellation, pause/resume time, timer reset, goal auto-stop and restart.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -2,12 +2,19 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const rhythms = window.TempoRhythm;
+  const sounds = window.TempoSound;
+  const historyTools = window.TempoHistory;
+  let historyStorage;
+  try { historyStorage = localStorage; } catch {}
+  const history = historyTools.createRecorder(historyStorage, typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  const soundBuffers = new Map();
+  let historySavedAt = 0;
   const defaults = { bpm: 80, meter: '4/4', subdivision: 1, accent: true, sound: 'wood', volume: 70, duration: 0, background: false };
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem('tempo-settings') || '{}') || {}; } catch {}
   const clamp = (value, min, max, fallback) => Number.isFinite(Number(value)) ? Math.min(max, Math.max(min, Math.round(Number(value)))) : fallback;
   const state = { ...defaults, bpm: clamp(saved.bpm ?? 80, 30, 240, 80), volume: clamp(saved.volume ?? 70, 0, 100, 70) };
-  for (const [key, allowed] of Object.entries({ meter: ['2/4','3/4','4/4','5/4','6/8','7/8'], subdivision: [1,2,3,4], sound: ['wood','click','soft'], duration: [0,5,10,15,25,30] })) {
+  for (const [key, allowed] of Object.entries({ meter: ['2/4','3/4','4/4','5/4','6/8','7/8'], subdivision: [1,2,3,4], sound: sounds.names, duration: [0,5,10,15,25,30] })) {
     if (allowed.includes(saved[key])) state[key] = saved[key];
   }
   if (typeof saved.accent === 'boolean') state.accent = saved.accent;
@@ -22,7 +29,8 @@
   const save = () => { try { localStorage.setItem('tempo-settings', JSON.stringify(state)); } catch {} };
   const beatsPerBar = () => Number(state.meter.split('/')[0]);
   const sessionLimitMs = () => state.duration * 60000 || (state.background ? window.TempoTrack.freeSeconds * 1000 : 0);
-  const elapsed = () => running && state.background ? mediaBaseMs + media.currentTime * 1000 : elapsedMs + (running ? performance.now() - segmentStart : 0);
+  const elapsed = () => running && state.background ? mediaBaseMs + media.currentTime * 1000 : elapsedMs + (running ? Math.max(0, context.currentTime * 1000 - segmentStart) : 0);
+  const recordPosition = () => sessionLimitMs() ? Math.min(elapsed(), sessionLimitMs()) : elapsed();
   const settingsLocked = () => state.background && (running || starting);
   const toast = message => { $('toast').textContent = message; $('toast').classList.add('visible'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('visible'), 3200); };
   const fillRange = input => input.style.setProperty('--fill', `${(input.value-input.min)/(input.max-input.min)*100}%`);
@@ -52,18 +60,51 @@
   }
   function setBpm(value) { if (settingsLocked()) return; state.bpm = clamp(value, 30, 240, state.bpm); render(); save(); }
   function soundAt(time, isAccent, subdivision) {
-    const oscillator = context.createOscillator(), envelope = context.createGain();
-    const base = state.sound === 'soft' ? 520 : state.sound === 'click' ? 1500 : 850;
-    oscillator.type = state.sound === 'click' ? 'square' : 'sine';
-    oscillator.frequency.setValueAtTime(base * (isAccent ? 1.5 : subdivision ? .72 : 1), time);
-    if (state.sound === 'wood') oscillator.frequency.exponentialRampToValueAtTime(base * .5, time + .045);
-    envelope.gain.setValueAtTime(.0001, time);
-    envelope.gain.exponentialRampToValueAtTime(subdivision ? .18 : isAccent ? .75 : .48, time + .002);
-    envelope.gain.exponentialRampToValueAtTime(.0001, time + (state.sound === 'soft' ? .09 : .045));
-    oscillator.connect(envelope); envelope.connect(master); sources.add(oscillator);
-    oscillator.onended = () => { sources.delete(oscillator); oscillator.disconnect(); envelope.disconnect(); };
-    oscillator.start(time); oscillator.stop(time + .1);
+    const key = `${state.sound}:${!!isAccent}:${!!subdivision}`;
+    if (!soundBuffers.has(key)) {
+      const pcm = sounds.click(state.sound, isAccent, subdivision);
+      const buffer = context.createBuffer(1, pcm.length, sounds.sampleRate);
+      const channel = buffer.getChannelData(0);
+      for (let i=0; i<pcm.length; i++) channel[i] = pcm[i] / 32768;
+      soundBuffers.set(key, buffer);
+    }
+    const source = context.createBufferSource(); source.buffer = soundBuffers.get(key);
+    source.connect(master); sources.add(source);
+    source.onended = () => { sources.delete(source); source.disconnect(); };
+    source.start(time);
   }
+  const formatPractice = ms => {
+    const seconds = Math.floor(ms / 1000), minutes = Math.floor(seconds / 60);
+    return minutes >= 60 ? `${Math.floor(minutes/60)}小时 ${minutes%60}分 ${seconds%60}秒` : `${minutes}分 ${seconds%60}秒`;
+  };
+  function renderHistory() {
+    const totals = history.totals(), now = new Date();
+    const dates = Array.from({length:7}, (_,i) => historyTools.dateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate()-6+i).getTime()));
+    $('history-today').textContent = formatPractice(totals[dates[6]] || 0);
+    $('history-week').textContent = formatPractice(dates.reduce((sum, day) => sum + (totals[day] || 0), 0));
+    const max = Math.max(60000, ...dates.map(day => totals[day] || 0));
+    $('history-chart').replaceChildren(...dates.map(day => {
+      const column = document.createElement('div'); column.className = 'history-day';
+      const value = totals[day] || 0, label = day === dates[6] ? '今天' : day.slice(5).replace('-', '/');
+      column.setAttribute('aria-label', `${day}：${formatPractice(value)}`); column.title = `${day} · ${formatPractice(value)}`;
+      const bar = document.createElement('span'); bar.className = 'history-bar'; bar.style.height = `${value ? Math.max(4, value/max*100) : 2}%`;
+      const text = document.createElement('span'); text.className = 'history-date'; text.textContent = label;
+      const track = document.createElement('div'); track.className = 'history-bar-track'; track.appendChild(bar);
+      column.appendChild(track); column.appendChild(text); return column;
+    }));
+    const days = Object.keys(totals).filter(day => totals[day] > 0).sort().reverse();
+    $('history-list').replaceChildren(...days.map(day => {
+      const row = document.createElement('li'), date = document.createElement('span'), value = document.createElement('strong');
+      date.textContent = day; value.textContent = formatPractice(totals[day]); row.appendChild(date); row.appendChild(value); return row;
+    }));
+    $('history-empty').hidden = days.length > 0;
+    $('history-storage').textContent = history.failed ? '浏览器暂时无法保存记录，当前数据可能在关闭后丢失。' : '记录仅保存在当前浏览器；换设备、换网址或清除网站数据不会保留。';
+  }
+  function checkpointHistory(force = false) {
+    if (!running || (!force && performance.now()-historySavedAt < 5000)) return;
+    history.checkpoint(recordPosition()); historySavedAt = performance.now(); renderHistory();
+  }
+  function beginHistory() { history.start(recordPosition()); historySavedAt = performance.now(); renderHistory(); }
   function schedule() {
     if (!running) return;
     if (state.duration && elapsed() >= state.duration * 60000) { finishSession(); return; }
@@ -93,6 +134,7 @@
     else while (notes.length && notes[0].time <= context.currentTime) current = notes.shift();
     if (current) [...$('beats').children].forEach((el, i) => el.classList.toggle('current', i === current.beat));
     renderTimer();
+    checkpointHistory();
     animation = requestAnimationFrame(animate);
   }
   async function acquireWakeLock() {
@@ -137,17 +179,17 @@
       mediaUrl = URL.createObjectURL(new Blob([track.buffer],{type:'audio/wav'}));
       media.src = mediaUrl; media.loop = track.loop; mediaBaseMs = elapsedMs; mediaKey = key;
     }
-    try { if ('audioSession' in navigator) navigator.audioSession.type = 'playback'; } catch {}
     installMediaSession();
     // Keep play() in the user's activation call stack. Never await synthesis/network first.
     await media.play();
     if (media.paused) throw new Error('Media playback interrupted');
-    running = true; segmentStart = performance.now(); showPlayback(); animate();
+    running = true; beginHistory(); showPlayback(); animate();
   }
   async function start() {
     if (starting || running) return;
     starting = true; $('play').disabled = true; showPlayback();
     try {
+      try { if ('audioSession' in navigator) navigator.audioSession.type = 'playback'; } catch {}
       if (state.background) { await startMedia(); return; }
       const AudioContext = window.AudioContext || window.webkitAudioContext;
       if (!AudioContext) throw new Error('不支持音频');
@@ -155,16 +197,17 @@
       await context.resume(); if (context.state !== 'running') throw new Error('音频无法启动');
       if (state.duration && elapsedMs >= state.duration * 60000) elapsedMs = 0;
       master.gain.setValueAtTime(state.volume / 100, context.currentTime);
-      running = true; segmentStart = performance.now(); nextTime = context.currentTime + .05; step = 0; notes = [];
+      running = true; segmentStart = context.currentTime * 1000; beginHistory(); nextTime = context.currentTime + .05; step = 0; notes = [];
       schedule(); scheduler = setInterval(schedule, 25); showPlayback(); animate(); acquireWakeLock();
     } catch { if (running) stop(); if (state.background) media.pause(); toast('音频暂时无法启动，请在 Safari 中重新点击开始。'); }
     finally { starting = false; $('play').disabled = false; showPlayback(); }
   }
   function clearScheduled() {
-    for (const oscillator of sources) { try { oscillator.stop(); } catch {} } sources.clear(); notes = [];
+    for (const source of sources) { try { source.stop(); } catch {} } sources.clear(); notes = [];
   }
   function stop() {
     if (!running) return;
+    history.stop(recordPosition()); renderHistory();
     elapsedMs = elapsed(); running = false; clearInterval(scheduler); cancelAnimationFrame(animation); clearScheduled();
     if (state.background) media.pause();
     if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
@@ -192,6 +235,9 @@
   media.addEventListener('pause', () => { if (state.background && running && media.paused && !media.ended) stop(); });
   media.addEventListener('play', () => { if (state.background && !running && !starting && !media.paused) start(); });
   media.addEventListener('ended', () => { if (state.background) finishSession(); });
+  media.addEventListener('timeupdate', () => { if (state.background) checkpointHistory(); });
+  media.addEventListener('waiting', () => { if (state.background) checkpointHistory(true); });
+  media.addEventListener('playing', () => { if (state.background && running) checkpointHistory(true); });
   media.addEventListener('error', () => { if (state.background && (running || starting)) { stop(); toast('音轨播放失败，请暂停后重新开始。'); } });
   $('slower').addEventListener('click', () => setBpm(state.bpm-1)); $('faster').addEventListener('click', () => setBpm(state.bpm+1));
   const commitBpm = event => setBpm(event.target.value || state.bpm);
@@ -226,7 +272,7 @@
   $('volume').addEventListener('input', event => volume(event.target.value));
   $('mute').addEventListener('click', () => { if (state.volume) { previousVolume = state.volume; volume(0); } else volume(previousVolume); });
   $('duration').addEventListener('change', event => { state.duration = Number(event.target.value); save(); if (running && state.duration && elapsed() >= state.duration*60000) finishSession(); else renderTimer(); });
-  $('reset-session').addEventListener('click', () => { if (settingsLocked()) return; if (state.background) releaseTrack(); elapsedMs = 0; segmentStart = performance.now(); renderTimer(); showPlayback(); if (!running) $('session-status').textContent = '从第一拍开始，积累一点进步'; toast('本次练习计时已重置'); });
+  $('reset-session').addEventListener('click', () => { if (settingsLocked()) return; if (running) history.stop(recordPosition()); if (state.background) releaseTrack(); elapsedMs = 0; segmentStart = context ? context.currentTime * 1000 : 0; if (running) beginHistory(); renderTimer(); renderHistory(); showPlayback(); if (!running) $('session-status').textContent = '从第一拍开始，积累一点进步'; toast('本次计时已重置，每日练习记录已保留'); });
   document.querySelectorAll('[data-bpm]').forEach(button => button.addEventListener('click', () => setBpm(button.dataset.bpm)));
   function toggleFocus() { const focus = document.body.classList.toggle('focus-mode'); $('focus').querySelector('span').textContent = focus ? '退出专注' : '专注模式'; $('focus').setAttribute('aria-label', focus ? '退出专注模式' : '开启专注模式'); $('focus').setAttribute('aria-pressed', String(focus)); }
   $('focus').addEventListener('click', toggleFocus);
@@ -237,12 +283,14 @@
     if (event.code === 'KeyT') { event.preventDefault(); tap(); } if (event.code === 'KeyF') toggleFocus();
   });
   document.addEventListener('visibilitychange', () => {
+    checkpointHistory(true);
     if (document.visibilityState !== 'visible') return;
     if (state.background && media.ended) finishSession();
     else if (state.background && running && media.paused) stop();
     else acquireWakeLock();
   });
-  window.addEventListener('pagehide', () => { if (!state.background) stop(); });
+  window.addEventListener('pagehide', () => { if (!state.background) stop(); else checkpointHistory(true); });
+  window.addEventListener('storage', renderHistory);
   function notation(pattern) {
     const gap=18,width=Math.max(42,pattern.notes.length*gap+12);
     const notes=pattern.notes.map((note,i)=>{const x=10+i*gap;if(note.startsWith('r'))return `<g transform="translate(${x},0)"><circle cx="2" cy="19" r="3"/>${note==='rs'?'<circle cx="-1" cy="27" r="3"/><path d="M1 27 Q6 27 7 25"/>':''}<path d="M4 19 Q10 14 9 16 L3 36"/></g>`;const stem=note==='w'?'':`<path d="M${x+4} 30 V9"/>`;const flag=note.startsWith('e')||note==='s'?`<path d="M${x+4} 9 Q${x+16} 16 ${x+9} 23"/>${note==='s'?`<path d="M${x+4} 15 Q${x+16} 22 ${x+9} 29"/>`:''}`:'';return `<ellipse cx="${x}" cy="31" rx="5" ry="3.5" fill="${['h','w'].includes(note)?'none':'currentColor'}" transform="rotate(-18 ${x} 31)"/>${stem}${flag}${note.endsWith('.')?`<circle cx="${x+11}" cy="30" r="1.4" fill="currentColor"/>`:''}`;}).join('');
@@ -250,5 +298,5 @@
   }
   $('meter').innerHTML=rhythms.meters.map(m=>`<option value="${m}">${m.replace('/',' / ')}</option>`).join('')+'<option value="custom">自定义</option>';
   $('subdivisions').innerHTML=rhythms.patterns.map(p=>`<button data-value="${p.id}" aria-pressed="false" aria-label="${p.name}：${p.hint}" title="${p.hint}">${notation(p)}<span>${p.name}</span></button>`).join('');
-  render(); renderBeats(); renderTimer(); showPlayback();
+  render(); renderBeats(); renderTimer(); renderHistory(); showPlayback();
 })();
