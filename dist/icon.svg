@@ -1,1 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="18" fill="#255c4c"/><path d="M36 14v29c0 9-17 12-17 3 0-6 8-9 13-6V14zm-1 0 13 5v8l-13-5z" fill="#d9efb4"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<rect width="512" height="512" fill="#255c4c"/>
+<polygon points="241,100 271,100 368,377 144,377" fill="#e4efc9"/>
+<polygon points="251,147 261,147 326,342 186,342" fill="#377560"/>
+<path d="M245 207 L267 207" stroke="#a8c8a4" stroke-width="5" stroke-linecap="round"/>
+<path d="M240 242 L272 242" stroke="#a8c8a4" stroke-width="5" stroke-linecap="round"/>
+<path d="M235 277 L277 277" stroke="#a8c8a4" stroke-width="5" stroke-linecap="round"/>
+<path d="M256 326 L330 143" stroke="#e7b75e" stroke-width="14" stroke-linecap="round"/>
+<polygon points="295,171 331,186 315,224 279,209" fill="#f7d28a"/>
+<circle cx="256" cy="326" r="18" fill="#255c4c"/>
+<circle cx="256" cy="326" r="8" fill="#e7b75e"/>
+<rect x="134" y="377" width="244" height="37" rx="12" fill="#e4efc9"/>
+</svg>
