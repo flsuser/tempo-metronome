@@ -7,7 +7,7 @@
     {id:'eighth',name:'八分音符',grid:2,span:1,hits:[0,1],notes:['e','e'],hint:'每拍 2 次'},
     {id:'triplet',name:'三连音',grid:3,span:1,hits:[0,1,2],notes:['e','e','e'],tuplet:3,hint:'每拍均分 3 次'},
     {id:'sixteenth',name:'十六分音符',grid:4,span:1,hits:[0,1,2,3],notes:['s','s','s','s'],hint:'每拍 4 次'},
-    {id:'quintuplet',name:'五连音',grid:5,span:1,hits:[0,1,2,3,4],notes:['e','e','e','e','e'],tuplet:5,hint:'每拍均分 5 次'},
+    {id:'quintuplet',name:'五连音',grid:5,span:1,hits:[0,1,2,3,4],notes:['s','s','s','s','s'],tuplet:5,hint:'每拍均分 5 次'},
     {id:'sextuplet',name:'六连音',grid:6,span:1,hits:[0,1,2,3,4,5],notes:['s','s','s','s','s','s'],tuplet:6,hint:'每拍均分 6 次'},
     {id:'dotted',name:'前附点',grid:4,span:1,hits:[0,3],notes:['e.','s'],hint:'长—短 · 3:1'},
     {id:'reverse-dotted',name:'后附点',grid:4,span:1,hits:[0,1],notes:['s','e.'],hint:'短—长 · 1:3'},

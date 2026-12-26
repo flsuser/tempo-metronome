@@ -10,6 +10,7 @@ class Element {
   replaceChildren(...children) { this.children = children; }
   appendChild(child) { this.children.push(child); }
   querySelector() { return new Element(); }
+  showModal() { this.open=true; }
   blur() {}
   pause() { this.paused=true; }
   async play() { this.paused=false; }
@@ -31,10 +32,15 @@ class AudioContext {
 const document = { getElementById:id=>elements[id], createElement:()=>new Element(), querySelectorAll:()=>[],addEventListener(){},visibilityState:'visible',body:new Element() };
 let latestBlob, revoked=0;
 const stored=new Map(),storage={get length(){return stored.size;},key:i=>[...stored.keys()][i],getItem:key=>stored.get(key)||null,setItem:(key,value)=>stored.set(key,value)};
+stored.set('tempo-practice-v1:legacy', JSON.stringify({days:{'2025-10-15':123000}}));
+stored.set('tempo-settings', JSON.stringify({bpm:80,sound:'wood',volume:70}));
 const historyTotal=()=>Object.entries(require('./dist/history.js').createRecorder(storage,'reader').totals()).reduce((sum,[day,ms])=>sum+ms,0);
 const sandbox = { Blob,URL:{createObjectURL(blob){latestBlob=blob;return 'blob:test';},revokeObjectURL(){revoked++;}}, document,window:{AudioContext,TempoRhythm:require('./dist/rhythm.js'),TempoSound:require('./dist/sound.js'),TempoHistory:require('./dist/history.js'),TempoTrack:require('./dist/track.js'),addEventListener(){}},navigator:{},localStorage:storage,performance:{now:()=>now},setInterval:fn=>{ticks.push(fn);return fn;},clearInterval:fn=>ticks=ticks.filter(tick=>tick!==fn),requestAnimationFrame:()=>1,cancelAnimationFrame(){},setTimeout:()=>1,clearTimeout(){} };
+sandbox.navigator.userAgent='Mozilla/5.0 (iPhone; CPU iPhone OS like Mac OS X)';
 vm.runInNewContext(readFileSync('dist/app.js','utf8'),sandbox);
 (async () => {
+  assert.equal(historyTotal(),123000,'preserve previous daily data');
+  assert.equal(elements.compensation.value,3,'existing iPhone settings receive the adjustable default');
   assert.equal(elements.bpm.value,80);
   elements.bpm.value='300'; await elements.bpm.fire('blur'); assert.equal(elements.bpm.value,240,'tempo upper clamp');
   elements.bpm.value='-5'; await elements.bpm.fire('blur'); assert.equal(elements.bpm.value,30,'tempo lower clamp');
@@ -60,6 +66,10 @@ vm.runInNewContext(readFileSync('dist/app.js','utf8'),sandbox);
   const media=elements['background-player'];
   assert.equal(media.paused,false);assert.equal(ticks.length,0,'background playback has no scheduler');
   assert.equal(latestBlob.size,44+300*16000*2,'full five-minute audio file');
+  const firstClick = new Int16Array(await latestBlob.slice(44,44+pcm.length*2).arrayBuffer());
+  const ratio=Math.max(...firstClick)/Math.max(...pcm)/.7;
+  assert(Math.abs(20*Math.log10(ratio)-3)<.01,'iPhone background adds 3 dB once, after applying master volume');
+  assert.equal(elements.compensation.disabled,true);
   assert.equal(elements.bpm.disabled,true,'lock track settings while playing');
   media.currentTime=75; await elements.play.fire('click'); assert.equal(elements.elapsed.textContent,'01:15');
   assert.equal(elements.bpm.disabled,false);
@@ -84,7 +94,7 @@ vm.runInNewContext(readFileSync('dist/app.js','utf8'),sandbox);
   assert.equal(ticks.length,0,'native file end needs no JS scheduler');
   await elements.play.fire('click');assert.equal(media.currentTime,0);assert.notEqual(latestBlob,hourBlob,'completed hour starts a fresh track only on request');
   await elements.play.fire('click');await elements['background-audio'].fire('click');assert(revoked>=3,'replace and release Blob URLs');
-  assert.equal(historyTotal(),4200750,'normal and background playback recorded once, pauses and wall-clock jumps excluded');
+  assert.equal(historyTotal(),123000+4200750,'normal and background playback recorded once, pauses and wall-clock jumps excluded');
   const previous=historyTotal();
   await elements['reset-session'].fire('click');assert.equal(historyTotal(),previous,'reset keeps daily history');
   elements.sound.value='mechanical';await elements.sound.fire('change');await elements.play.fire('click');
@@ -92,7 +102,17 @@ vm.runInNewContext(readFileSync('dist/app.js','utf8'),sandbox);
   audio.currentTime+=10;now+=10000;await elements['reset-session'].fire('click');
   audio.currentTime+=5;now+=5000;await elements.play.fire('click');
   assert.equal(historyTotal(),previous+15000,'reset during playback retains both elapsed portions without duplication');
-  assert(elements['history-list'].children.length>0,'history daily rows rendered');
+  await elements['history-open'].fire('click');
+  const rows=elements['history-list'].children;
+  assert(rows.some(row=>row.children[0].textContent==='2025-10-15' && row.children[1].textContent==='2分 3秒'),'older records appear in daily details');
+  elements.volume.value='42';await elements.volume.fire('input');
+  await elements.volume.fire('pointerdown');
+  for(const level of ['19','7','1','0']) { elements.volume.value=level;await elements.volume.fire('input'); }
+  await elements.volume.fire('pointerup');await elements.mute.fire('click');
+  assert.equal(elements.volume.value,42,'dragging to zero and unmuting restores previous level');
+  await elements['background-audio'].fire('click');
+  elements.compensation.value='0';await elements.compensation.fire('change');
+  assert.equal(JSON.parse(stored.get('tempo-settings')).compensation,0,'manual choice overrides the default and persists');
   console.log('PASS: background media without timer, finite file end, native pause, resume, settings lock, remaining-time rebuild, goal restart, 60-minute continuous playback and Blob cleanup.');
   console.log('PASS: BPM boundaries, 80 BPM audio scheduling, scheduled sound cancellation, pause/resume time, timer reset, goal auto-stop and restart.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

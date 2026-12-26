@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const {createTrack}=require('./dist/track.js');
+const {createTrack,createBlob}=require('./dist/track.js');
 const base={bpm:80,meter:'4/4',subdivision:1,accent:true,sound:'wood',volume:70};
 const finite=createTrack(base,5);
 const view=new DataView(finite.buffer);
@@ -49,3 +49,28 @@ for(const sound of S.names)for(const volume of [0,35,70,100]) {
 assert.notDeepEqual(S.click('mechanical'),S.click('wood'),'mechanical timbre is distinct');
 assert.throws(()=>createTrack(base,3601),RangeError);
 console.log('PASS: four shared timbres, waveform parity at four volumes with overlapping tails, fixed sample rate, accents, rhythms, continuous 60-minute audio and seam timing.');
+
+(async()=>{
+  for (const sound of S.names) {
+    const settings={...base,bpm:233,sound,rhythm:'sextuplet',meter:'7/8'};
+    const reference=createTrack(settings,1);
+    const energy=buffer=>new Int16Array(buffer,44).reduce((sum,x)=>sum+x*x,0);
+    for (const compensation of [0,3,6]) {
+      const test={...settings,compensation};
+      const short=createTrack(test,1);
+      const db=10*Math.log10(energy(short.buffer)/energy(reference.buffer));
+      if(compensation<=3)assert(Math.abs(db-compensation)<.01,'expected RMS increase at default volume');
+      else assert(db>5,'strong setting increases level within available headroom');
+      const loud=createTrack({...test,volume:100},2);
+      const amplitude=new Int16Array(loud.buffer,44);
+      assert(amplitude.every(x=>Math.abs(x)<32100),'peaks stay inside 16-bit limits');
+      assert.equal(energy(createTrack({...test,volume:0},1).buffer),0,'gain preserves silence');
+    }
+    const test={...settings,compensation:3};
+    const actual=createBlob(test,61.25);
+    assert.equal(actual.type,'audio/wav');
+    assert(Buffer.from(await actual.arrayBuffer()).equals(Buffer.from(createTrack(test,61.25).buffer)),
+      'native WAV matches continuous PCM including notes spanning 30 and 60 seconds');
+  }
+  console.log('PASS: media compensation, RMS, peak headroom, mute and continuous block boundaries for all four timbres.');
+})().catch(error=>{console.error(error);process.exitCode=1;});
