@@ -10,7 +10,7 @@
   <link rel="icon" href="icon.svg?v=2" type="image/svg+xml" sizes="any">
   <link rel="apple-touch-icon" href="apple-touch-icon.png?v=2" sizes="180x180">
   <meta name="apple-mobile-web-app-title" content="Tempo 节拍器">
-  <link rel="stylesheet" href="style.css?v=3">
+  <link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
   <header class="site-header">
@@ -91,15 +91,7 @@
             <button id="background-audio" class="switch" role="switch" aria-checked="false" aria-label="熄屏播放" aria-describedby="background-help"></button>
           </div>
         </div>
-        <div class="compensation" id="background-settings" hidden>
-          <div>
-            <label for="compensation">熄屏音量补偿</label>
-            <div class="select-wrap"><select id="compensation">
-              <option value="0">关闭</option><option value="3">适中（+3 dB）</option><option value="6">较强（+6 dB）</option>
-            </select></div>
-          </div>
-          <p id="background-help" class="hint"></p>
-        </div>
+        <p id="background-help" class="hint" hidden></p>
       </section>
       <section class="panel settings" id="settings" aria-label="节奏设置">
         <div class="card-heading">
@@ -207,9 +199,9 @@
   <audio id="background-player" preload="auto" playsinline></audio>
   <div id="toast" class="toast" role="status"></div>
   <script src="rhythm.js?v=3"></script>
-  <script src="sound.js"></script>
-  <script src="track.js?v=3"></script>
+  <script src="sound.js?v=4"></script>
+  <script src="track.js?v=4"></script>
   <script src="history.js"></script>
-  <script src="app.js?v=3"></script>
+  <script src="app.js?v=4"></script>
 </body>
 </html>

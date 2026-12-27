@@ -9,7 +9,8 @@ assert.deepEqual(R.defaultGroups('6/8'),[3,3]);assert.deepEqual(R.defaultGroups(
 assert.deepEqual(R.groups('2+3+2','7/8'),[2,3,2]);assert.equal(R.groups('2+2','7/8'),null);assert.equal(R.groups('0+7','7/8'),null);
 assert.deepEqual(R.meterParts('16/16'),[16,16]);assert.throws(()=>R.meterParts('17/4'));assert.throws(()=>R.meterParts('4/3'));
 assert.equal(R.cycleBeats({...base,meter:'3/4',rhythm:'whole'}),12,'long-note phase survives odd meters');
-const peak=(track,t)=>{const v=new DataView(track.buffer);let max=0;for(let i=Math.round(t*16000);i<Math.min(Math.round((t+.015)*16000),(track.buffer.byteLength-44)/2);i++)max=Math.max(max,Math.abs(v.getInt16(44+i*2,true)));return max;};
+const {startDelay}=require('./dist/sound.js');
+const peak=(track,t)=>{t+=startDelay;const v=new DataView(track.buffer);let max=0;for(let i=Math.round(t*16000);i<Math.min(Math.round((t+.015)*16000),(track.buffer.byteLength-44)/2);i++)max=Math.max(max,Math.abs(v.getInt16(44+i*2,true)));return max;};
 for(const rhythm of R.patterns){const s={...base,rhythm:rhythm.id};const wav=createTrack(s,4);for(let i=0;i<4*rhythm.grid;i++){const event=R.eventAt(i,s);assert.equal(peak(wav,i/rhythm.grid)>100,event.hit,`${rhythm.id} slot ${i} audio matches scheduler`);}}
 const grouped={...base,meter:'7/8',rhythm:'quarter',groups:[2,3,2]};const track=createTrack(grouped,7);
 for(let i=0;i<7;i++)assert.equal(R.eventAt(i,grouped).accent,[0,2,5].includes(i));

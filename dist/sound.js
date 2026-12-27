@@ -1,7 +1,9 @@
 // Both live Web Audio and background WAVs consume these exact PCM samples.
 (function (root) {
   'use strict';
-  const sampleRate = 16000;
+  const sampleRate = 16000, channels = 1;
+  // Allow the playback path to open before the first transient in either mode.
+  const startDelay = .05;
   const names = ['wood', 'click', 'soft', 'mechanical'];
   const cache = new Map();
   function click(sound, heavy = false, subdivision = false) {
@@ -48,7 +50,45 @@
     cache.set(key, samples);
     return samples;
   }
-  const api = { sampleRate, names, click };
+  // One linear amplitude scale for both live output and the rendered WAV.
+  // Apply it to the PCM only, never a second time on the media element.
+  function gain(volume) {
+    if (!Number.isFinite(volume) || volume < 0 || volume > 100) throw new RangeError('Invalid volume');
+    return volume / 100;
+  }
+  // Convert the short click once, before scheduling it. Browser resamplers can
+  // change the level of transients, especially the mechanical accent. Match
+  // each voice to its own WAV energy over time, preserving accent ratios.
+  const sinc = x => x === 0 ? 1 : Math.sin(Math.PI*x) / (Math.PI*x);
+  function liveSamples(pcm, rate) {
+    if (!Number.isFinite(rate) || rate <= 0) throw new RangeError('Invalid sample rate');
+    const source = Float32Array.from(pcm, value => value / 32768);
+    if (rate === sampleRate) return source;
+    const ratio = rate / sampleRate;
+    const output = new Float32Array(Math.round(source.length * ratio));
+    const cutoff = Math.min(1,ratio), radius = 8 / cutoff;
+    let energy = 0, peak = 0;
+    for (let i = 0; i < output.length; i++) {
+      const time = i / ratio;
+      const start = Math.max(0,Math.ceil(time-radius));
+      const end = Math.min(source.length-1,Math.floor(time+radius));
+      let value = 0;
+      for (let j = start; j <= end; j++) {
+        const distance = (time-j)*cutoff;
+        value += source[j] * sinc(distance) * sinc(distance/8) * cutoff;
+      }
+      output[i] = value;
+      energy += value*value;
+      peak = Math.max(peak, Math.abs(value));
+    }
+    if (energy) {
+      const reference = source.reduce((sum,x) => sum+x*x,0);
+      const scale = Math.min(Math.sqrt(reference*ratio/energy), .98/peak);
+      for (let i = 0; i < output.length; i++) output[i] *= scale;
+    }
+    return output;
+  }
+  const api = { sampleRate, channels, startDelay, names, click, gain, liveSamples };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TempoSound = api;
 })(typeof window !== 'undefined' ? window : globalThis);

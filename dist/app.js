@@ -9,16 +9,12 @@
   const history = historyTools.createRecorder(historyStorage, typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
   const soundBuffers = new Map();
   let historySavedAt = 0;
-  // The native media path can be quieter than Web Audio on iOS. This is a
-  // user-adjustable starting point, not a measurement of the device's output.
-  const appleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
-    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const defaults = { bpm: 80, meter: '4/4', subdivision: 1, accent: true, sound: 'wood', volume: 70, duration: 0, background: false, compensation: appleMobile ? 3 : 0 };
+  const defaults = { bpm: 80, meter: '4/4', subdivision: 1, accent: true, sound: 'wood', volume: 70, duration: 0, background: false };
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem('tempo-settings') || '{}') || {}; } catch {}
   const clamp = (value, min, max, fallback) => Number.isFinite(Number(value)) ? Math.min(max, Math.max(min, Math.round(Number(value)))) : fallback;
   const state = { ...defaults, bpm: clamp(saved.bpm ?? 80, 30, 240, 80), volume: clamp(saved.volume ?? 70, 0, 100, 70) };
-  for (const [key, allowed] of Object.entries({ subdivision: [1,2,3,4], sound: sounds.names, duration: [0,5,10,15,25,30], compensation: [0,3,6] })) {
+  for (const [key, allowed] of Object.entries({ subdivision: [1,2,3,4], sound: sounds.names, duration: [0,5,10,15,25,30] })) {
     if (allowed.includes(saved[key])) state[key] = saved[key];
   }
   if (typeof saved.accent === 'boolean') state.accent = saved.accent;
@@ -93,8 +89,7 @@
     if (!$('group-error').textContent) $('grouping').value = state.groups.join('+');
     $('accent').setAttribute('aria-checked', String(state.accent));
     $('background-audio').setAttribute('aria-checked', String(state.background));
-    $('background-settings').hidden = !state.background;
-    $('compensation').value = state.compensation;
+    $('background-help').hidden = !state.background;
     $('volume').value = state.volume; fillRange($('volume')); $('volume-value').textContent = `${state.volume}%`;
     $('mute').title = state.volume ? '静音' : '恢复音量';
     $('mute').setAttribute('aria-pressed',String(!state.volume)); $('mute').setAttribute('aria-label',$('mute').title);
@@ -113,9 +108,9 @@
     const key = `${state.sound}:${!!isAccent}:${!!subdivision}`;
     if (!soundBuffers.has(key)) {
       const pcm = sounds.click(state.sound, isAccent, subdivision);
-      const buffer = context.createBuffer(1, pcm.length, sounds.sampleRate);
-      const channel = buffer.getChannelData(0);
-      for (let i=0; i<pcm.length; i++) channel[i] = pcm[i] / 32768;
+      const samples = sounds.liveSamples(pcm,context.sampleRate);
+      const buffer = context.createBuffer(sounds.channels, samples.length, context.sampleRate);
+      buffer.getChannelData(0).set(samples);
       soundBuffers.set(key, buffer);
     }
     const source = context.createBufferSource(); source.buffer = soundBuffers.get(key);
@@ -187,9 +182,9 @@
     const now = state.background ? media.currentTime : context.currentTime;
     let current, swing;
     if (state.background) {
-      const position = now * state.bpm / 60;
-      current = Math.floor(position) % beatsPerBar();
-      swing = -Math.cos(position * Math.PI);
+      const position = (now - sounds.startDelay) * state.bpm / 60;
+      current = position >= 0 ? Math.floor(position) % beatsPerBar() : -1;
+      swing = position >= 0 ? -Math.cos(position * Math.PI) : 0;
     } else {
       while (notes.length && notes[0].time <= now) {
         const note = notes.shift();
@@ -218,10 +213,10 @@
     $('play').setAttribute('aria-label', $('play-label').textContent);
     $('play-status').textContent = running ? state.background ? '熄屏播放中' : '正在打拍' : pending ? '准备中' : done ? '目标完成' : elapsedMs > 0 ? '已暂停' : '准备就绪';
     $('play-status').classList.toggle('running', running);
-    for (const id of ['bpm','tempo-range','slower','faster','tap','meter','meter-count','meter-unit','grouping','accent','sound','volume','mute','duration','reset-session','compensation']) $(id).disabled = settingsLocked();
+    for (const id of ['bpm','tempo-range','slower','faster','tap','meter','meter-count','meter-unit','grouping','accent','sound','volume','mute','duration','reset-session']) $(id).disabled = settingsLocked();
     document.querySelectorAll('[data-value], [data-bpm]').forEach(button => { button.disabled = settingsLocked(); });
     $('background-audio').disabled = running || starting;
-    $('background-help').textContent = running && state.background ? '现在可以锁屏。用手机音量键调节，暂停后可修改设置。' : state.background ? `在 Safari 中开始播放后锁屏，本次练习满 ${state.duration || 60} 分钟自动停止。声音偏小时可提高补偿。` : '开启后可在锁屏时继续播放。';
+    $('background-help').textContent = running && state.background ? '现在可以锁屏。暂停后可修改练习设置。' : state.background ? `沿用当前音量。开始练习后即可锁屏，练满 ${state.duration || 60} 分钟自动停止。` : '开启后可在锁屏时继续播放。';
     const freeOption = $('duration').querySelector('option[value="0"]');
     if (freeOption) freeOption.textContent = state.background ? '连续 60 分钟' : '自由练习';
     if (mediaSessionInstalled) { try { navigator.mediaSession.playbackState = running && state.background ? 'playing' : 'paused'; } catch {} }
@@ -265,13 +260,30 @@
       if (state.background) { await startMedia(); return; }
       const AudioContext = window.AudioContext || window.webkitAudioContext;
       if (!AudioContext) throw new Error('不支持音频');
-      if (!context) { context = new AudioContext(); master = context.createGain(); master.connect(context.destination); context.addEventListener('statechange', () => { if (running && !state.background && context.state !== 'running') { stop(); toast('音频已中断，点击开始继续练习'); } }); }
-      await context.resume(); if (context.state !== 'running') throw new Error('音频无法启动');
+      if (!context) {
+        context = new AudioContext();
+        // Match the native WAV channel layout instead of using an implicit upmix.
+        const output = context.destination;
+        try { output.channelCount = sounds.channels; } catch { /* Fixed device layout. */ }
+        master = context.createGain();
+        master.connect(output);
+        context.addEventListener('statechange', () => {
+          if (running && !state.background && context.state !== 'running') {
+            stop(); toast('音频已中断，点击开始继续练习');
+          }
+        });
+      }
+      await context.resume();
+      if (context.state !== 'running') throw new Error('音频无法启动');
       if (state.duration && elapsedMs >= state.duration * 60000) elapsedMs = 0;
-      master.gain.setValueAtTime(state.volume / 100, context.currentTime);
-      running = true; segmentStart = context.currentTime * 1000; beginHistory(); nextTime = context.currentTime + .05; step = 0; notes = [];
+      master.gain.setValueAtTime(sounds.gain(state.volume), context.currentTime);
+      running = true; segmentStart = context.currentTime * 1000; beginHistory(); nextTime = context.currentTime + sounds.startDelay; step = 0; notes = [];
       schedule(); scheduler = setInterval(schedule, 25); showPlayback(); animate(); acquireWakeLock();
-    } catch { if (running) stop(); if (state.background) media.pause(); toast('音频暂时无法启动，请在 Safari 中重新点击开始。'); }
+    } catch {
+      if (running) stop();
+      else if (state.background) media.pause();
+      toast('音频暂时无法启动，请在 Safari 中重新点击开始。');
+    }
     finally { starting = false; $('play').disabled = false; showPlayback(); }
   }
   function clearScheduled() {
@@ -309,18 +321,17 @@
     }
     render(); renderTimer(); showPlayback(); save();
   });
-  $('compensation').addEventListener('change', event => {
-    if (settingsLocked()) return;
-    state.compensation = Number(event.target.value);
-    save();
+  media.addEventListener('pause', () => {
+    if (running && media.paused && !media.ended && state.background) stop();
   });
-  media.addEventListener('pause', () => { if (state.background && running && media.paused && !media.ended) stop(); });
-  media.addEventListener('play', () => { if (state.background && !running && !starting && !media.paused) start(); });
+  media.addEventListener('play', () => { if (state.background && mediaUrl && !running && !starting && !media.paused) start(); });
   media.addEventListener('ended', () => { if (state.background && media.ended) finishSession(); });
   media.addEventListener('timeupdate', () => { if (state.background) checkpointHistory(); });
   media.addEventListener('waiting', () => { if (state.background) checkpointHistory(true); });
   media.addEventListener('playing', () => { if (state.background && running) checkpointHistory(true); });
-  media.addEventListener('error', () => { if (state.background && (running || starting)) { stop(); toast('音轨播放失败，请暂停后重新开始。'); } });
+  media.addEventListener('error', () => {
+    if (state.background && mediaUrl && (running || starting)) { stop(); toast('音轨播放失败，请暂停后重新开始。'); }
+  });
   $('slower').addEventListener('click', () => setBpm(state.bpm-1)); $('faster').addEventListener('click', () => setBpm(state.bpm+1));
   // Keep a single native click per tap, including keyboard and assistive activation.
   for (const id of ['slower','faster','tap']) $(id).addEventListener('dblclick', event => event.preventDefault());
@@ -371,7 +382,10 @@
     if (settingsLocked()) return;
     if (state.volume && !Number(value)) previousVolume = volumeBeforeDrag || state.volume;
     state.volume = Number(value);
-    if (master) master.gain.setTargetAtTime(state.volume/100, context.currentTime, .015);
+    if (master && running) {
+      if (state.volume) master.gain.setTargetAtTime(sounds.gain(state.volume), context.currentTime, .015);
+      else master.gain.setValueAtTime(0, context.currentTime);
+    }
     render(); save();
   }
   $('volume').addEventListener('input', event => volume(event.target.value));
