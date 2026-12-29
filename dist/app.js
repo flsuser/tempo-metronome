@@ -173,7 +173,6 @@
     const sec = Math.floor(ms / 1000);
     const clock = `${String(Math.floor(sec / 60)).padStart(2,'0')}:${String(sec % 60).padStart(2,'0')}`;
     if ($('elapsed').textContent !== clock) $('elapsed').textContent = clock;
-    if ($('focus-time').textContent !== clock) $('focus-time').textContent = clock;
     const width = limit ? `${Math.min(100, Math.floor(ms/limit*10000)/100)}%` : '0%';
     if ($('progress').style.width !== width) $('progress').style.width = width;
   }
@@ -408,14 +407,6 @@
     toast('本次计时已重置，每日练习记录已保留');
   });
   document.querySelectorAll('[data-bpm]').forEach(button => button.addEventListener('click', () => setBpm(button.dataset.bpm)));
-  function toggleFocus() {
-    const focus = document.body.classList.toggle('focus-mode');
-    $('focus').querySelector('span').textContent = focus ? '退出专注' : '专注模式';
-    $('focus').setAttribute('aria-label', focus ? '退出专注模式' : '开启专注模式');
-    $('focus').setAttribute('aria-pressed', String(focus));
-    $('focus-time').hidden = !focus;
-  }
-  $('focus').addEventListener('click', toggleFocus);
   $('keys').addEventListener('click', () => $('keys-dialog').showModal());
   $('history-open').addEventListener('click', () => {
     $('history-dialog').showModal();
@@ -423,11 +414,10 @@
   });
   document.addEventListener('keydown', event => {
     if ($('keys-dialog').open || $('history-dialog').open || event.ctrlKey || event.metaKey || event.altKey || event.repeat || /INPUT|SELECT|TEXTAREA/.test(event.target.tagName) || event.target.isContentEditable) return;
-    if (event.code === 'Escape' && document.body.classList.contains('focus-mode')) toggleFocus();
     if (event.code === 'Space' && event.target.tagName === 'BUTTON') return;
     if (event.code === 'Space') { event.preventDefault(); running ? stop() : start(); }
     if (event.code === 'ArrowUp' || event.code === 'ArrowDown') { event.preventDefault(); setBpm(state.bpm + (event.code === 'ArrowUp' ? 1 : -1) * (event.shiftKey ? 5 : 1)); }
-    if (event.code === 'KeyT') { event.preventDefault(); tap(); } if (event.code === 'KeyF') toggleFocus();
+    if (event.code === 'KeyT') { event.preventDefault(); tap(); }
   });
   document.addEventListener('visibilitychange', () => {
     checkpointHistory(true);
